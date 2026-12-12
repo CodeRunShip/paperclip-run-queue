@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Stable release of the 0.3.0 betas (queue the tasks a finished task unblocks, and the long-run safety-net fix),
+  with no code change since 0.3.0-beta.2. Ran on a live Paperclip (2026.1117.0) from 10 to 12 December 2026 with
+  limits of 1 on two busy projects: no second task started while one was running.
+
 ## 0.3.0-beta.2
 
 - Fix: the 30-minute safety net started a second task while a long run was still going. It measured the time since
