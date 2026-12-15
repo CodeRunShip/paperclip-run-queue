@@ -1,9 +1,9 @@
 # Run queue: a Paperclip plugin
 
-[![CI](https://github.com/araknusc/paperclip-run-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/araknusc/paperclip-run-queue/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/araknusc/paperclip-run-queue/actions/workflows/codeql.yml/badge.svg)](https://github.com/araknusc/paperclip-run-queue/actions/workflows/codeql.yml)
+[![CI](https://github.com/CodeRunShip/paperclip-run-queue/actions/workflows/ci.yml/badge.svg)](https://github.com/CodeRunShip/paperclip-run-queue/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/CodeRunShip/paperclip-run-queue/actions/workflows/codeql.yml/badge.svg)](https://github.com/CodeRunShip/paperclip-run-queue/actions/workflows/codeql.yml)
 [![npm version](https://img.shields.io/npm/v/@coderunship/paperclip-run-queue.svg)](https://www.npmjs.com/package/@coderunship/paperclip-run-queue)
-[![GitHub release](https://img.shields.io/github/v/release/araknusc/paperclip-run-queue.svg)](https://github.com/araknusc/paperclip-run-queue/releases)
+[![GitHub release](https://img.shields.io/github/v/release/CodeRunShip/paperclip-run-queue.svg)](https://github.com/CodeRunShip/paperclip-run-queue/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Paperclip](https://img.shields.io/badge/Paperclip-2026.1117.0%2B-6f42c1.svg)](https://www.npmjs.com/package/paperclipai)
 
@@ -108,7 +108,7 @@ more capabilities, Paperclip holds it for board approval before it runs.
 Requires Node 24.11 or later.
 
 ```bash
-git clone https://github.com/araknusc/paperclip-run-queue.git
+git clone https://github.com/CodeRunShip/paperclip-run-queue.git
 cd paperclip-run-queue
 npm install
 npm run build
