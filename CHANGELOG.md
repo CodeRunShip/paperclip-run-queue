@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- The repository moved to the CodeRunShip organisation: https://github.com/CodeRunShip/paperclip-run-queue.
+  Package links and badges point there now (old links redirect). No code change.
+
 ## 0.3.0
 
 - Stable release of the 0.3.0 betas (queue the tasks a finished task unblocks, and the long-run safety-net fix),
