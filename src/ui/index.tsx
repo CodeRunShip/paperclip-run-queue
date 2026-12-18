@@ -15,7 +15,7 @@ type QueueData = {
   running: (Row & { live: boolean })[];
   queue: (Row & { position: number; queuedAt: string })[];
   lastActivityAt: string | null;
-  stopped?: (Row & { kind: "review" | "run" })[];
+  stopped?: (Row & { kind: "review" | "run"; reason?: "paperclip" | "agent-waiting" | "no-reply" })[];
 };
 
 const box: React.CSSProperties = { border: "1px solid var(--border, #e2e8f0)", borderRadius: 8, padding: 12, marginBottom: 12 };
@@ -125,20 +125,22 @@ export function QueueTab({ context }: PluginDetailTabProps) {
       {q?.stopped?.length ? (
         <div style={box}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <strong>Stopped by Paperclip ({q.stopped.length})</strong>
+            <strong>Stuck, with nothing blocking them ({q.stopped.length})</strong>
             <button disabled={busy} onClick={() => run(() => requeue(params))} title="Put all of these back in the queue">
               Requeue all
             </button>
           </div>
           <div style={{ ...muted, marginTop: 4 }}>
-            Paperclip moved these to Blocked when it could not start them, for example during an outage or a usage
-            limit. Nothing else blocks them. Requeued tasks start one at a time; a review-stage task wakes its reviewer.
+            These are Blocked and no other task blocks them. Paperclip stopped some (an outage, a usage limit, a reviewer
+            that could not start). Others were set to Blocked by their agent while it waited for CI or a scan, and nobody
+            came back. Requeued tasks start one at a time; a review-stage task has its stuck review record cleared and its
+            reviewer woken. Tasks whose last comment asks the PO or the board for something are not listed.
           </div>
           <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
             {q.stopped.map((r) => (
               <li key={r.id} style={{ marginBottom: 4 }}>
                 <b>{r.identifier}</b> {r.title}{" "}
-                <span style={muted}>· {r.agent ?? "unassigned"} · {r.kind === "review" ? "review stage" : "run"}</span>{" "}
+                <span style={muted}>· {r.agent ?? "unassigned"} · {r.kind === "review" ? "review stage" : "run"} · {r.reason === "paperclip" ? "stopped by Paperclip" : r.reason === "agent-waiting" ? "agent was waiting and did not check again" : "no comment"}</span>{" "}
                 <button disabled={busy} onClick={() => run(() => requeue({ ...params, issueIds: [r.id] }))}>Requeue</button>
               </li>
             ))}
