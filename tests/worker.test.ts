@@ -444,18 +444,20 @@ describe("tasks Paperclip stopped", () => {
     const review = issue({ status: "blocked", priority: "high", executionState: { status: "pending", currentStageType: "review", currentParticipant: { type: "agent", agentId: "a1" } } });
     const run = issue({ status: "blocked" });
     const byAgent = issue({ status: "blocked" });
+    const asksPo = issue({ status: "blocked" });
     const byHuman = issue({ status: "blocked" });
     const silent = issue({ status: "blocked" });
     const gate = issue({ status: "in_progress", projectId: OTHER });
     const blockedOn = issue({ status: "blocked", blockedBy: [{ id: (gate as any).id }] });
     t.h.seed({
       agents: [agent("a1")],
-      issues: [busy, review, run, byAgent, byHuman, silent, blockedOn, gate],
+      issues: [busy, review, run, byAgent, asksPo, byHuman, silent, blockedOn, gate],
       issueComments: [
         comment((review as any).id, stuckReview),
         comment((review as any).id, "## Workspace Ready - Strategy: git_worktree"),
         comment((run as any).id, retried),
-        comment((byAgent as any).id, retried, { authorAgentId: "a1" }),
+        comment((byAgent as any).id, "Waiting for CI to finish on the PR.", { authorAgentId: "a1" }),
+        comment((asksPo as any).id, "Blocked: needs a PO decision on the vendor.", { authorAgentId: "a1" }),
         comment((byHuman as any).id, retried, { authorUserId: "u1" }),
         comment((blockedOn as any).id, retried),
       ],
@@ -464,20 +466,61 @@ describe("tasks Paperclip stopped", () => {
     return { t, busy, review, run };
   }
 
-  it("lists only tasks Paperclip's recovery stopped, with nothing blocking them", async () => {
-    const { t, review, run } = await scene();
+  it("lists tasks nothing blocks that Paperclip stopped or an agent left waiting, not ones asking the PO or a person", async () => {
+    const { t } = await scene();
     const v = await t.view();
-    expect(v.stopped.map((s: any) => [s.identifier, s.kind])).toEqual([
-      [(review as any).identifier, "review"], [(run as any).identifier, "run"],
+    expect(v.stopped.map((s: any) => [s.kind, s.reason])).toEqual([
+      ["review", "paperclip"], ["run", "paperclip"], ["run", "agent-waiting"], ["run", "no-reply"],
     ]);
     // Second read uses the cache (nothing changed)
-    expect((await t.view()).stopped).toHaveLength(2);
+    expect((await t.view()).stopped).toHaveLength(4);
+  });
+
+  it("closes a stuck review record before it wakes the reviewer, and touches no other record", async () => {
+    const { t, busy, review } = await scene();
+    const calls: [string, string | undefined][] = [];
+    const fetchSpy = vi.spyOn(t.h.ctx.http, "fetch").mockImplementation(async (url: string, init?: RequestInit) => {
+      calls.push([String(url).replace(/^.*\/api/, ""), init?.method]);
+      if (String(url).endsWith("/recovery-actions")) {
+        return new Response(JSON.stringify({ active: { id: "act-1", cause: "execution_review_participant_recovery" } }));
+      }
+      return new Response("{}");
+    });
+    await t.h.performAction("requeue", { companyId: CO, projectId: PROJ });
+    await t.h.ctx.issues.update((busy as any).id, { status: "done", executionRunId: null } as never, CO);
+    await t.h.runJob("pump");
+    const rid = (review as any).id;
+    expect(calls.slice(0, 2)).toEqual([[`/issues/${rid}/recovery-actions`, undefined], [`/issues/${rid}/recovery-actions/resolve`, "POST"]]);
+    expect(JSON.parse(String((fetchSpy.mock.calls[1][1] as RequestInit).body))).toMatchObject({ actionId: "act-1", outcome: "restored", sourceIssueStatus: "in_review" });
+    expect((await t.get(rid)).status).toBe("in_review");
+  });
+
+  it("leaves a different kind of record alone, and carries on if Paperclip cannot be reached", async () => {
+    const { t, busy, review } = await scene();
+    const seen: string[] = [];
+    const fetchSpy = vi.spyOn(t.h.ctx.http, "fetch").mockImplementation(async (url: string) => {
+      seen.push(String(url));
+      return new Response(JSON.stringify({ active: { id: "a", cause: "legacy_execution_requires_reconciliation" } }));
+    });
+    await t.h.performAction("requeue", { companyId: CO, projectId: PROJ });
+    await t.h.ctx.issues.update((busy as any).id, { status: "done", executionRunId: null } as never, CO);
+    await t.h.runJob("pump");
+    expect(seen.some((u) => u.endsWith("/resolve"))).toBe(false);
+    expect((await t.get((review as any).id)).status).toBe("in_review");
+
+    fetchSpy.mockRejectedValue(new Error("offline"));
+    const t2 = await scene();
+    await t2.t.h.performAction("requeue", { companyId: CO, projectId: PROJ });
+    vi.spyOn(t2.t.h.ctx.http, "fetch").mockRejectedValue(new Error("offline"));
+    await t2.t.h.ctx.issues.update((t2.busy as any).id, { status: "done", executionRunId: null } as never, CO);
+    await t2.t.h.runJob("pump");
+    expect((await t2.t.get((t2.review as any).id)).status).toBe("in_review");
   });
 
   it("requeues them; a review-stage task goes back to review and wakes its reviewer", async () => {
     const { t, busy, review, run } = await scene();
     const res = await t.h.performAction("requeue", { companyId: CO, projectId: PROJ }) as { requeued: string[] };
-    expect(res.requeued).toHaveLength(2);
+    expect(res.requeued).toHaveLength(4);
     expect((await t.get((review as any).id)).status).toBe("blocked"); // waits, unchanged
     expect((await t.get((run as any).id)).status).toBe("backlog");
     expect((await t.view()).stopped).toEqual([]);
@@ -611,12 +654,12 @@ describe("edge cases", () => {
     expect(messages(t.h).some((m) => m === `Run queue: started ${(a as any).id} (slot free)`)).toBe(true);
   });
 
-  it("treats a comment without text or a blank list as not stopped", async () => {
+  it("treats a comment without text as not stopped, and a task with no comment as stuck", async () => {
     const t = await boot();
     const x = issue({ status: "blocked" });
     const y = issue({ status: "blocked" });
     t.h.seed({ agents: [agent("a1")], issues: [x, y], issueComments: [comment((x as any).id, null as never)] });
-    expect((await t.view()).stopped).toEqual([]);
+    expect((await t.view()).stopped.map((s: any) => s.id)).toEqual([(y as any).id]);
   });
 
   it("names a declined task by id when it has no identifier", async () => {

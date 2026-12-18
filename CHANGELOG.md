@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- **Stuck list now covers tasks an agent left waiting.** The "Stopped by Paperclip" list is now "Stuck, with nothing
+  blocking them". Besides tasks Paperclip stopped, it lists tasks an agent set to Blocked while it waited (for CI, a
+  scan) and never came back to, and tasks Blocked with no comment at all. Each row says why. A task whose last
+  comment asks the PO or the board for something is left out: it needs a person, not a restart.
+- **Requeue clears a stuck review record.** When Paperclip could not start a reviewer it keeps a record that only the
+  board can close, and the task cannot be woken while it is open. When the queue releases such a task it now closes
+  that one kind of record (the same call the board makes) and then wakes the reviewer. Any other kind of record is
+  left alone, and a failed call does not stop the release. This needs the new capability `http.outbound`: Paperclip
+  holds the upgrade for board approval. The plugin only calls the Paperclip it runs in (`PAPERCLIP_API_URL`, default
+  `http://127.0.0.1:3100`).
+
 ## 0.3.1
 
 - The repository moved to the CodeRunShip organisation: https://github.com/CodeRunShip/paperclip-run-queue.

@@ -75,12 +75,21 @@ const WAKE_FALLBACK_MS = 2 * 60_000;
 const startedAt = Date.now();
 const debug: Record<string, unknown>[] = [];
 const lastPump = new Map<string, unknown>(); // projectId -> last pump decision, for the "debug" data key
-const stoppedCache = new Map<string, { updatedAt: string; stopped: boolean }>(); // issueId -> last verdict
+type StoppedReason = "paperclip" | "agent-waiting" | "no-reply";
+const stoppedCache = new Map<string, { updatedAt: string; reason: StoppedReason | null }>(); // issueId -> last verdict
+/** Where this Paperclip answers its own API. Only used to clear a stuck review-stage record (see clearReviewHold). */
+const API_BASE = (process.env.PAPERCLIP_API_URL ?? "http://127.0.0.1:3100").replace(/\/+$/, "");
 
 /**
  * Comments Paperclip's recovery service posts when it gives up on a task and moves it to blocked: the reviewer could
  * not be started, or the retry budget ran out. These tasks need nothing from the board except a restart.
  */
+/**
+ * A comment that asks the PO or the board for something. A task whose last comment says this needs a person, not a
+ * restart, so it is not listed as stuck.
+ */
+export const NEEDS_BOARD = /\b(PO|Product Owner|board|approv\w*|your decision|sign[- ]?off)\b/i;
+
 export const RECOVERY_COMMENT = /^Paperclip (cannot (safely )?continue|retried (the pending execution-review participant|this issue's run))/;
 
 /** Serialise work per project so events and the minute job never interleave on one queue. */
@@ -143,6 +152,32 @@ const plugin = definePlugin({
       return rel.blockedBy.every((b) => TERMINAL.has(String((b as { status?: string }).status)));
     }
 
+    /**
+     * Paperclip keeps a "stranded review" record on a task whose reviewer could not be started. While it is open the
+     * task cannot be woken, and only the board can close it. This closes it the way the board would (the task goes
+     * back to review). Only that one cause is touched; any other record is left for a person. Returns true if closed.
+     */
+    async function clearReviewHold(issueId: string): Promise<boolean> {
+      try {
+        const res = await ctx.http.fetch(`${API_BASE}/api/issues/${issueId}/recovery-actions`);
+        if (!res.ok) return false;
+        const active = ((await res.json()) as { active?: { id: string; cause?: string } | null }).active;
+        if (!active || active.cause !== "execution_review_participant_recovery") return false;
+        const done = await ctx.http.fetch(`${API_BASE}/api/issues/${issueId}/recovery-actions/resolve`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            actionId: active.id, outcome: "restored", sourceIssueStatus: "in_review",
+            resolutionNote: "Run queue cleared the stuck review record so the reviewer can start again.",
+          }),
+        });
+        return done.ok;
+      } catch (e) {
+        ctx.logger.warn("could not clear the review hold", { issueId, error: String(e) });
+        return false;
+      }
+    }
+
     /** Returns false when Paperclip would not start the task (the slot stays free and the board is told why). */
     async function release(companyId: string, projectId: string, issue: IssueLike, why: string, entry?: QueueEntry): Promise<boolean> {
       const assignee = entry?.assigneeAgentId ?? issue.assigneeAgentId;
@@ -151,6 +186,7 @@ const plugin = definePlugin({
         woke = await wake(issue.id, companyId); // agent review stage: the task itself was never changed
       } else if (entry?.mode === "resume") {
         // Review stage stopped by Paperclip: back to review, then wake the reviewer (the assignee at that stage).
+        await clearReviewHold(issue.id);
         await ctx.issues.update(issue.id, { status: "in_review" }, companyId);
         woke = await wake(issue.id, companyId);
       } else if (entry?.prevStatus) {
@@ -255,10 +291,10 @@ const plugin = definePlugin({
     };
 
     /** Blocked tasks that Paperclip's recovery stopped (not an agent or the board), with nothing left blocking them. */
-    async function stoppedTasks(companyId: string, projectId: string): Promise<(IssueLike & { kind: "review" | "run" })[]> {
+    async function stoppedTasks(companyId: string, projectId: string): Promise<(IssueLike & { kind: "review" | "run"; reason: StoppedReason })[]> {
       const open = await projectIssues(companyId, projectId);
       const queued = new Set((await getQueue(projectId)).map((e) => e.issueId));
-      const out: (IssueLike & { kind: "review" | "run" })[] = [];
+      const out: (IssueLike & { kind: "review" | "run"; reason: StoppedReason })[] = [];
       for (const i of open) {
         if (i.status !== "blocked" || !i.assigneeAgentId || i.executionRunId || queued.has(i.id)) continue;
         const stamp = String(i.updatedAt ?? "");
@@ -269,13 +305,16 @@ const plugin = definePlugin({
           const last = [...comments]
             .filter((c) => !/^## Workspace Ready/.test(c.body ?? ""))
             .sort((a, b) => Date.parse(String(b.createdAt)) - Date.parse(String(a.createdAt)))[0];
-          const stopped = Boolean(last && !last.authorAgentId && !last.authorUserId && RECOVERY_COMMENT.test(last.body ?? ""));
-          verdict = { updatedAt: stamp, stopped };
+          let reason: StoppedReason | null = null;
+          if (!last) reason = "no-reply";
+          else if (!last.authorAgentId && !last.authorUserId) reason = RECOVERY_COMMENT.test(last.body ?? "") ? "paperclip" : null;
+          else if (last.authorAgentId && !NEEDS_BOARD.test(last.body ?? "")) reason = "agent-waiting";
+          verdict = { updatedAt: stamp, reason };
           stoppedCache.set(i.id, verdict);
         }
-        if (!verdict.stopped || !(await blockersDone(i.id, companyId))) continue;
+        if (!verdict.reason || !(await blockersDone(i.id, companyId))) continue;
         const full = ((await ctx.issues.get(i.id, companyId)) as unknown as IssueLike | null) ?? i;
-        out.push({ ...full, kind: isReviewStage(full) ? "review" : "run" });
+        out.push({ ...full, kind: isReviewStage(full) ? "review" : "run", reason: verdict.reason });
       }
       return out;
     }
@@ -468,7 +507,7 @@ const plugin = definePlugin({
           .sort((a, b) => order(a)[0] - order(b)[0] || order(a)[1] - order(b)[1])
           .map((e, n) => ({ ...view(byId.get(e.issueId)!), agent: e.assigneeAgentId ? agentName.get(e.assigneeAgentId) ?? null : null, position: n + 1, queuedAt: e.queuedAt })),
         lastActivityAt: lastActivity.has(projectId) ? new Date(lastActivity.get(projectId)!).toISOString() : null,
-        stopped: (await stoppedTasks(companyId, projectId)).map((i) => ({ ...view(i), kind: i.kind })),
+        stopped: (await stoppedTasks(companyId, projectId)).map((i) => ({ ...view(i), kind: i.kind, reason: i.reason })),
       };
     });
 
