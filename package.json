@@ -23,7 +23,7 @@
     "concurrency"
   ],
   "dependencies": {
-    "@paperclipai/plugin-sdk": "2026.1117.0"
+    "@paperclipai/plugin-sdk": "2026.1214.0"
   },
   "devDependencies": {
     "@paperclipai/shared": "2026.1117.0",
