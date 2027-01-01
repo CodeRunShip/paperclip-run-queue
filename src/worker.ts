@@ -35,6 +35,7 @@ const IDLE_RELEASE_MS = 30 * 60_000;
 // that still shows a live run treated as stuck.
 const STUCK_RUN_MS = 2 * 60 * 60_000;
 const TERMINAL = new Set(["done", "cancelled"]);
+const OPEN = ["backlog", "todo", "in_progress", "in_review", "blocked"] as const;
 const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 type Settings = { limit: number | null; companyId: string };
@@ -120,9 +121,11 @@ const plugin = definePlugin({
       ctx.activity.log({ companyId, message, entityType: issueId ? "issue" : undefined, entityId: issueId, metadata })
         .catch((e) => ctx.logger.warn("activity log failed", { error: String(e) }));
 
+    // Paperclip returns at most 1000 tasks a call, finished ones included, so ask one open status at a time:
+    // a project with a long history would otherwise lose its older open tasks, queue entries and all.
     const projectIssues = async (companyId: string, projectId: string) =>
-      ((await ctx.issues.list({ companyId, projectId, limit: 1000 })) as unknown as IssueLike[])
-        .filter((i) => !TERMINAL.has(i.status));
+      (await Promise.all(OPEN.map((status) => ctx.issues.list({ companyId, projectId, status, limit: 1000 }))))
+        .flat() as unknown as IssueLike[];
 
     const isRunning = (i: IssueLike, now = Date.now()) =>
       Boolean(i.executionRunId) || now - (recentRunEnd.get(i.id) ?? 0) < RECENT_MS;

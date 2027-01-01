@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed: in a project with more than 1000 tasks, older open tasks could be dropped from the queue and left unassigned, because Paperclip returns at most 1000 tasks a call, finished ones included. The plugin now asks for each open status separately.
+
 ## 0.4.0
 
 - **Stuck list now covers tasks an agent left waiting.** The "Stopped by Paperclip" list is now "Stuck, with nothing

@@ -10,6 +10,25 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+describe("long history", () => {
+  it("keeps and starts an old queued task when more than 1000 finished tasks come first", async () => {
+    const t = await boot();
+    const busy = issue({ status: "in_progress", executionRunId: "run-1" });
+    const old = issue();
+    const finished = Array.from({ length: 1000 }, () => issue({ status: "done" }));
+    t.h.seed({ agents: [agent("a1")], issues: [...finished, busy, old] });
+    await t.setLimit(1);
+    await t.created((old as any).id);
+    expect(t.queue()).toHaveLength(1);
+
+    await t.h.ctx.issues.update((busy as any).id, { status: "done", executionRunId: null } as any, CO);
+    await t.run("agent.run.finished", (busy as any).id);
+    await vi.advanceTimersByTimeAsync(3 * MIN + 6_000);
+    expect((await t.get((old as any).id)).status).toBe("todo");
+    expect((await t.get((old as any).id)).assigneeAgentId).toBe("a1");
+  });
+});
+
 describe("new tasks", () => {
   it("does nothing in a project without a limit", async () => {
     const t = await boot();
