@@ -111,12 +111,12 @@ describe("Run queue tab", () => {
   it("lists tasks Paperclip stopped and requeues them", async () => {
     state.data = {
       limit: 1, running: [], queue: [],
-      stopped: [row("e", { kind: "review" }), row("f", { kind: "run", agent: null })],
+      stopped: [row("e", { kind: "review", reason: "paperclip" }), row("f", { kind: "run", agent: null, reason: "agent-waiting" })],
     };
     render(<QueueTab context={context} />);
-    expect(screen.getByText("Stopped by Paperclip (2)")).toBeTruthy();
-    expect(screen.getByText(/Kai · review stage/)).toBeTruthy();
-    expect(screen.getByText(/unassigned · run/)).toBeTruthy();
+    expect(screen.getByText("Stuck, with nothing blocking them (2)")).toBeTruthy();
+    expect(screen.getByText(/Kai · review stage · stopped by Paperclip/)).toBeTruthy();
+    expect(screen.getByText(/unassigned · run · agent was waiting and did not check again/)).toBeTruthy();
     fireEvent.click(screen.getAllByText("Requeue")[1]);
     await waitFor(() => expect(calls).toContainEqual(["requeue", { companyId: "co", projectId: "p1", issueIds: ["f"] }]));
     fireEvent.click(screen.getByText("Requeue all"));
